@@ -10,7 +10,6 @@ from urllib.parse import urljoin, urlparse
 import re
 import time
 import random
-from collections import defaultdict
 from threading import Lock
 
 
@@ -21,7 +20,7 @@ class RateLimiter:
     """
     
     def __init__(self):
-        self._domain_last_request: Dict[str, float] = defaultdict(float)
+        self._domain_last_request: Dict[str, float] = {}
         self._global_request_times: List[float] = []
         self._lock = Lock()
     
@@ -46,9 +45,14 @@ class RateLimiter:
         """
         Wait appropriate time before making a request to a domain.
         Implements randomized delays to appear more human-like.
+        
+        Note: Sleep is performed outside the lock to allow concurrent
+        request processing for different domains.
         """
         domain = urlparse(url).netloc
         min_delay, max_delay = self._get_delay_range()
+        
+        sleep_time = 0.0
         
         with self._lock:
             now = time.time()
@@ -59,29 +63,35 @@ class RateLimiter:
             self._global_request_times = [t for t in self._global_request_times if t > minute_ago]
             
             if len(self._global_request_times) >= max_rpm:
-                # Wait until we're under the limit
+                # Calculate wait time until we're under the limit
                 wait_until = self._global_request_times[0] + 60
-                sleep_time = wait_until - now
-                if sleep_time > 0:
-                    self._log(f"Global rate limit reached, waiting {sleep_time:.1f}s")
-                    time.sleep(sleep_time)
-                    now = time.time()
+                global_wait = wait_until - now
+                if global_wait > 0:
+                    self._log(f"Global rate limit reached, need to wait {global_wait:.1f}s")
+                    sleep_time = max(sleep_time, global_wait)
             
-            # Check per-domain delay
-            last_request = self._domain_last_request[domain]
-            elapsed = now - last_request
+            # Check per-domain delay (only if we've seen this domain before)
+            if domain in self._domain_last_request:
+                last_request = self._domain_last_request[domain]
+                elapsed = now - last_request
+                
+                # Calculate randomized delay (jitter makes it look more natural)
+                target_delay = random.uniform(min_delay, max_delay)
+                
+                if elapsed < target_delay:
+                    domain_wait = target_delay - elapsed
+                    self._log(f"Rate limiting {domain}: need to wait {domain_wait:.1f}s")
+                    sleep_time = max(sleep_time, domain_wait)
             
-            # Calculate randomized delay (jitter makes it look more natural)
-            target_delay = random.uniform(min_delay, max_delay)
-            
-            if elapsed < target_delay:
-                sleep_time = target_delay - elapsed
-                self._log(f"Rate limiting {domain}: waiting {sleep_time:.1f}s")
-                time.sleep(sleep_time)
-            
-            # Record this request
-            self._domain_last_request[domain] = time.time()
-            self._global_request_times.append(time.time())
+            # Record this request at the time we'll actually make it
+            # This "reserves" the slot so other threads see the correct timing
+            request_time = now + sleep_time if sleep_time > 0 else now
+            self._domain_last_request[domain] = request_time
+            self._global_request_times.append(request_time)
+        
+        # Sleep OUTSIDE the lock to allow concurrent request processing
+        if sleep_time > 0:
+            time.sleep(sleep_time)
     
     def _log(self, message: str) -> None:
         """Log rate limiting activity."""
