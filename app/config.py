@@ -31,4 +31,10 @@ class Config:
     MAX_ARTICLES_PER_FETCH = 50
     RELEVANCE_THRESHOLD = 20  # Minimum score to show in feed
     FRESHNESS_DECAY_DAYS = 7  # Articles older than this get 50% weight
+    
+    # Rate limiting (to avoid triggering bot detection)
+    REQUEST_DELAY_MIN = float(os.getenv('REQUEST_DELAY_MIN', '1.5'))  # Min seconds between requests to same domain
+    REQUEST_DELAY_MAX = float(os.getenv('REQUEST_DELAY_MAX', '3.5'))  # Max seconds (randomized for natural behavior)
+    REQUEST_DELAY_BETWEEN_SOURCES = float(os.getenv('REQUEST_DELAY_BETWEEN_SOURCES', '2.0'))  # Delay between different sources
+    MAX_REQUESTS_PER_MINUTE = int(os.getenv('MAX_REQUESTS_PER_MINUTE', '20'))  # Global rate limit
 

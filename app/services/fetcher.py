@@ -8,6 +8,91 @@ from typing import Optional, Dict, List, Any
 from flask import current_app
 from urllib.parse import urljoin, urlparse
 import re
+import time
+import random
+from collections import defaultdict
+from threading import Lock
+
+
+class RateLimiter:
+    """
+    Rate limiter to prevent triggering bot detection.
+    Tracks requests per domain and enforces delays.
+    """
+    
+    def __init__(self):
+        self._domain_last_request: Dict[str, float] = defaultdict(float)
+        self._global_request_times: List[float] = []
+        self._lock = Lock()
+    
+    def _get_delay_range(self) -> tuple:
+        """Get configured delay range from Flask config or use defaults."""
+        try:
+            min_delay = current_app.config.get('REQUEST_DELAY_MIN', 1.5)
+            max_delay = current_app.config.get('REQUEST_DELAY_MAX', 3.5)
+            return (min_delay, max_delay)
+        except RuntimeError:
+            # Outside of app context, use defaults
+            return (1.5, 3.5)
+    
+    def _get_max_requests_per_minute(self) -> int:
+        """Get configured max requests per minute."""
+        try:
+            return current_app.config.get('MAX_REQUESTS_PER_MINUTE', 20)
+        except RuntimeError:
+            return 20
+    
+    def wait_for_domain(self, url: str) -> None:
+        """
+        Wait appropriate time before making a request to a domain.
+        Implements randomized delays to appear more human-like.
+        """
+        domain = urlparse(url).netloc
+        min_delay, max_delay = self._get_delay_range()
+        
+        with self._lock:
+            now = time.time()
+            
+            # Check global rate limit (requests per minute)
+            max_rpm = self._get_max_requests_per_minute()
+            minute_ago = now - 60
+            self._global_request_times = [t for t in self._global_request_times if t > minute_ago]
+            
+            if len(self._global_request_times) >= max_rpm:
+                # Wait until we're under the limit
+                wait_until = self._global_request_times[0] + 60
+                sleep_time = wait_until - now
+                if sleep_time > 0:
+                    self._log(f"Global rate limit reached, waiting {sleep_time:.1f}s")
+                    time.sleep(sleep_time)
+                    now = time.time()
+            
+            # Check per-domain delay
+            last_request = self._domain_last_request[domain]
+            elapsed = now - last_request
+            
+            # Calculate randomized delay (jitter makes it look more natural)
+            target_delay = random.uniform(min_delay, max_delay)
+            
+            if elapsed < target_delay:
+                sleep_time = target_delay - elapsed
+                self._log(f"Rate limiting {domain}: waiting {sleep_time:.1f}s")
+                time.sleep(sleep_time)
+            
+            # Record this request
+            self._domain_last_request[domain] = time.time()
+            self._global_request_times.append(time.time())
+    
+    def _log(self, message: str) -> None:
+        """Log rate limiting activity."""
+        try:
+            current_app.logger.debug(f"RateLimiter: {message}")
+        except RuntimeError:
+            pass  # Outside app context
+
+
+# Global rate limiter instance
+_rate_limiter = RateLimiter()
 
 
 class BaseFetcher:
@@ -179,18 +264,38 @@ class RedditFetcher(BaseFetcher):
 class WebFetcher(BaseFetcher):
     """Fetch articles from arbitrary web pages using BeautifulSoup."""
     
-    HEADERS = {
-        'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.5',
-    }
+    # Rotate user agents to appear more natural
+    USER_AGENTS = [
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0',
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:121.0) Gecko/20100101 Firefox/121.0',
+    ]
+    
+    def _get_headers(self) -> Dict[str, str]:
+        """Get request headers with randomized user agent."""
+        return {
+            'User-Agent': random.choice(self.USER_AGENTS),
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'Accept-Encoding': 'gzip, deflate, br',
+            'DNT': '1',
+            'Connection': 'keep-alive',
+            'Upgrade-Insecure-Requests': '1',
+        }
+    
+    def _rate_limited_get(self, url: str, timeout: int = 15) -> requests.Response:
+        """Make a rate-limited GET request."""
+        _rate_limiter.wait_for_domain(url)
+        return requests.get(url, headers=self._get_headers(), timeout=timeout)
     
     def fetch(self, source: Dict) -> List[Dict]:
         """Fetch and parse a web page."""
         articles = []
         try:
-            # Download the page
-            response = requests.get(source['url'], headers=self.HEADERS, timeout=15)
+            # Download the page (rate-limited)
+            response = self._rate_limited_get(source['url'], timeout=15)
             response.raise_for_status()
             
             soup = BeautifulSoup(response.text, 'html5lib')
@@ -326,8 +431,8 @@ class WebFetcher(BaseFetcher):
                                    r'/news/', r'/story/', r'-\d+$', r'/p/']
                 if any(re.search(pattern, full_url) for pattern in article_patterns):
                     try:
-                        # Fetch the linked article
-                        response = requests.get(full_url, headers=self.HEADERS, timeout=10)
+                        # Fetch the linked article (rate-limited)
+                        response = self._rate_limited_get(full_url, timeout=10)
                         if response.status_code == 200:
                             article_soup = BeautifulSoup(response.text, 'html5lib')
                             article = self._extract_article_data(article_soup, full_url, source['id'])
@@ -337,8 +442,8 @@ class WebFetcher(BaseFetcher):
                             # Limit additional articles
                             if len(articles) >= 10:
                                 break
-                    except:
-                        pass
+                    except Exception as e:
+                        current_app.logger.debug(f"Failed to fetch article link {full_url}: {e}")
                         
         except Exception as e:
             current_app.logger.error(f"Error finding article links: {e}")
@@ -357,14 +462,28 @@ def get_fetcher(source_type: str) -> BaseFetcher:
 
 
 def fetch_all_sources() -> List[Dict]:
-    """Fetch articles from all active sources."""
+    """Fetch articles from all active sources with rate limiting."""
     from app.database.db import query_db, update_db
     
     sources = query_db('SELECT * FROM sources WHERE is_active = 1')
     all_articles = []
     
-    for source in sources:
+    # Get delay between sources from config
+    try:
+        delay_between_sources = current_app.config.get('REQUEST_DELAY_BETWEEN_SOURCES', 2.0)
+    except RuntimeError:
+        delay_between_sources = 2.0
+    
+    for i, source in enumerate(sources):
         source_dict = dict(source)
+        
+        # Add delay between sources (not before the first one)
+        if i > 0 and source_dict['source_type'] == 'web':
+            # Add jittered delay for web sources to appear more natural
+            jittered_delay = delay_between_sources + random.uniform(0, 1.0)
+            current_app.logger.debug(f"Waiting {jittered_delay:.1f}s before fetching next source")
+            time.sleep(jittered_delay)
+        
         fetcher = get_fetcher(source_dict['source_type'])
         articles = fetcher.fetch(source_dict)
         all_articles.extend(articles)
@@ -374,5 +493,7 @@ def fetch_all_sources() -> List[Dict]:
             'UPDATE sources SET last_checked_at = CURRENT_TIMESTAMP WHERE id = ?',
             [source_dict['id']]
         )
+        
+        current_app.logger.info(f"Fetched {len(articles)} articles from {source_dict.get('name', source_dict['url'])}")
     
     return all_articles
