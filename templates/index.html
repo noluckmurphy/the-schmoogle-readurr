@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}Feed - The Schmoogle Readurr{% endblock %}
+
+{% block content %}
+<div class="feed-container">
+    <div class="feed-header">
+        <div class="edition-info">
+            <span class="edition-date" id="edition-date"></span>
+            <span class="edition-separator">&middot;</span>
+            <span class="edition-label">Personal Edition</span>
+        </div>
+        <div class="feed-controls">
+            <label class="toggle-control">
+                <input type="checkbox" id="show-visited" />
+                <span class="toggle-label">Show read articles</span>
+            </label>
+        </div>
+    </div>
+    
+    <div id="articles-grid" class="articles-grid">
+        <!-- Articles will be loaded here -->
+    </div>
+    
+    <div id="loading-state" class="loading-state">
+        <div class="loading-spinner"></div>
+        <p>Gathering your news...</p>
+    </div>
+    
+    <div id="empty-state" class="empty-state" style="display: none;">
+        <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M19 20H5a2 2 0 01-2-2V6a2 2 0 012-2h10a2 2 0 012 2v1m2 13a2 2 0 01-2-2V7m2 13a2 2 0 002-2V9a2 2 0 00-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z"/>
+        </svg>
+        <h3>No articles yet</h3>
+        <p>Add some <a href="{{ url_for('views.sources') }}">sources</a>, <a href="{{ url_for('views.topics') }}">topics</a>, or <a href="{{ url_for('views.entities') }}">entities</a> to get started.</p>
+        <button onclick="window.triggerRefresh()" class="btn btn-primary">Refresh Now</button>
+    </div>
+    
+    <div id="load-more-container" class="load-more-container" style="display: none;">
+        <button id="load-more-btn" class="btn btn-secondary">Load More Articles</button>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    // Set edition date
+    const dateEl = document.getElementById('edition-date');
+    const options = { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' };
+    dateEl.textContent = new Date().toLocaleDateString('en-US', options);
+    
+    // Initialize feed
+    window.loadArticles();
+    
+    // Show visited toggle
+    document.getElementById('show-visited').addEventListener('change', function() {
+        window.loadArticles(0, this.checked);
+    });
+    
+    // Load more button
+    document.getElementById('load-more-btn').addEventListener('click', function() {
+        const currentCount = document.querySelectorAll('.article-card').length;
+        window.loadArticles(currentCount, document.getElementById('show-visited').checked, true);
+    });
+});
+</script>
+{% endblock %}
+

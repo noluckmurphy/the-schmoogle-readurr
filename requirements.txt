@@ -1,0 +1,24 @@
+# Flask and extensions
+Flask==3.0.0
+python-dotenv==1.0.0
+
+# Database
+# SQLite is built-in, no extra package needed
+
+# Background scheduler
+APScheduler==3.10.4
+
+# Content fetching
+feedparser>=6.0.11  # 6.0.11+ required for Python 3.13 compatibility
+praw==7.7.1
+requests==2.31.0
+
+# Web scraping
+beautifulsoup4==4.12.2
+html5lib==1.1
+
+# Ollama client
+ollama==0.3.3
+
+# Utilities
+python-dateutil==2.8.2

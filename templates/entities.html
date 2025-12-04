@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+
+{% block title %}Entities - The Schmoogle Readurr{% endblock %}
+
+{% block content %}
+<div class="manage-container">
+    <div class="page-header">
+        <h1 class="page-title">Entities</h1>
+        <p class="page-description">Companies, people, and organizations you want to track closely.</p>
+    </div>
+    
+    <div class="add-form-container">
+        <form id="add-entity-form" class="add-form">
+            <div class="form-row">
+                <div class="form-group flex-2">
+                    <label for="entity-name">Name</label>
+                    <input type="text" id="entity-name" placeholder="e.g., Salesforce" required />
+                </div>
+                <div class="form-group flex-1">
+                    <label for="entity-type">Type</label>
+                    <select id="entity-type">
+                        <option value="company">Company</option>
+                        <option value="person">Person</option>
+                        <option value="org">Organization</option>
+                        <option value="product">Product</option>
+                        <option value="other">Other</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group flex-1">
+                    <label for="entity-aliases">Aliases <span class="label-hint">(comma-separated alternate names)</span></label>
+                    <input type="text" id="entity-aliases" placeholder="e.g., SFDC, Salesforce.com, $CRM" />
+                </div>
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Add Entity</button>
+            </div>
+        </form>
+    </div>
+    
+    <div class="items-list" id="entities-list">
+        <!-- Entities will be loaded here -->
+    </div>
+    
+    <div id="loading-state" class="loading-state">
+        <div class="loading-spinner"></div>
+    </div>
+    
+    <div id="empty-state" class="empty-state" style="display: none;">
+        <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
+        </svg>
+        <h3>No entities yet</h3>
+        <p>Add companies, people, or organizations you want to track for highly relevant mentions.</p>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    loadEntities();
+    
+    document.getElementById('add-entity-form').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        
+        const data = {
+            name: document.getElementById('entity-name').value,
+            entity_type: document.getElementById('entity-type').value,
+            aliases: document.getElementById('entity-aliases').value
+        };
+        
+        try {
+            const response = await fetch('/api/entities', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            
+            if (response.ok) {
+                window.showToast('Entity added!', 'success');
+                this.reset();
+                loadEntities();
+            } else {
+                const err = await response.json();
+                window.showToast(err.error || 'Failed to add entity', 'error');
+            }
+        } catch (err) {
+            window.showToast('Failed to add entity', 'error');
+        }
+    });
+});
+
+async function loadEntities() {
+    const list = document.getElementById('entities-list');
+    const loading = document.getElementById('loading-state');
+    const empty = document.getElementById('empty-state');
+    
+    try {
+        const response = await fetch('/api/entities');
+        const entities = await response.json();
+        
+        loading.style.display = 'none';
+        
+        if (entities.length === 0) {
+            empty.style.display = 'flex';
+            list.innerHTML = '';
+            return;
+        }
+        
+        empty.style.display = 'none';
+        list.innerHTML = entities.map(entity => `
+            <div class="item-card" data-id="${entity.id}">
+                <div class="item-main">
+                    <div class="item-header">
+                        <span class="item-type-badge entity-${entity.entity_type}">${entity.entity_type}</span>
+                        <h3 class="item-name">${escapeHtml(entity.name)}</h3>
+                    </div>
+                    ${entity.aliases ? `
+                        <div class="item-keywords">
+                            ${entity.aliases.split(',').map(a => `<span class="keyword-tag alias">${escapeHtml(a.trim())}</span>`).join('')}
+                        </div>
+                    ` : ''}
+                    <div class="item-stats">
+                        <span class="stat">Score: ${entity.thumbs_score || 0}</span>
+                    </div>
+                </div>
+                <div class="item-actions">
+                    <button class="btn-icon btn-thumb-up" onclick="feedbackEntity(${entity.id}, 'up')" title="Prioritize this entity">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3H14zM7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3"/></svg>
+                    </button>
+                    <button class="btn-icon btn-thumb-down" onclick="feedbackEntity(${entity.id}, 'down')" title="De-prioritize this entity">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 15v4a3 3 0 003 3l4-9V2H5.72a2 2 0 00-2 1.7l-1.38 9a2 2 0 002 2.3H10zM17 2h3a2 2 0 012 2v7a2 2 0 01-2 2h-3"/></svg>
+                    </button>
+                    <button class="btn-icon btn-delete" onclick="deleteEntity(${entity.id})" title="Delete">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                    </button>
+                </div>
+            </div>
+        `).join('');
+        
+    } catch (err) {
+        loading.style.display = 'none';
+        window.showToast('Failed to load entities', 'error');
+    }
+}
+
+async function feedbackEntity(id, direction) {
+    try {
+        await fetch(`/api/entities/${id}/feedback`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ direction })
+        });
+        loadEntities();
+    } catch (err) {
+        window.showToast('Failed to update feedback', 'error');
+    }
+}
+
+async function deleteEntity(id) {
+    if (!confirm('Delete this entity?')) return;
+    
+    try {
+        await fetch(`/api/entities/${id}`, { method: 'DELETE' });
+        window.showToast('Entity deleted', 'success');
+        loadEntities();
+    } catch (err) {
+        window.showToast('Failed to delete entity', 'error');
+    }
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+</script>
+{% endblock %}
+

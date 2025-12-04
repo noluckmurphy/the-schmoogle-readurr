@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+
+{% block title %}Sources - The Schmoogle Readurr{% endblock %}
+
+{% block content %}
+<div class="manage-container">
+    <div class="page-header">
+        <h1 class="page-title">Sources</h1>
+        <p class="page-description">RSS feeds, subreddits, and websites to gather content from.</p>
+    </div>
+    
+    <div class="add-form-container">
+        <form id="add-source-form" class="add-form">
+            <div class="form-row">
+                <div class="form-group flex-2">
+                    <label for="source-name">Name</label>
+                    <input type="text" id="source-name" placeholder="e.g., TechCrunch" required />
+                </div>
+                <div class="form-group flex-1">
+                    <label for="source-type">Type</label>
+                    <select id="source-type">
+                        <option value="rss">RSS Feed</option>
+                        <option value="reddit">Subreddit</option>
+                        <option value="web">Website</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group flex-3">
+                    <label for="source-url">URL</label>
+                    <input type="url" id="source-url" placeholder="https://example.com/feed.xml" required />
+                </div>
+                <div class="form-group flex-1">
+                    <label for="source-interval">Check every</label>
+                    <select id="source-interval">
+                        <option value="30">30 min</option>
+                        <option value="60" selected>1 hour</option>
+                        <option value="120">2 hours</option>
+                        <option value="360">6 hours</option>
+                        <option value="720">12 hours</option>
+                        <option value="1440">24 hours</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Add Source</button>
+            </div>
+        </form>
+    </div>
+    
+    <div class="items-list" id="sources-list">
+        <!-- Sources will be loaded here -->
+    </div>
+    
+    <div id="loading-state" class="loading-state">
+        <div class="loading-spinner"></div>
+    </div>
+    
+    <div id="empty-state" class="empty-state" style="display: none;">
+        <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M4 11a9 9 0 019 9M4 4a16 16 0 0116 16M5 20a1 1 0 100-2 1 1 0 000 2z"/>
+        </svg>
+        <h3>No sources yet</h3>
+        <p>Add RSS feeds, subreddits, or websites to start gathering content.</p>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    loadSources();
+    
+    // Handle form submission
+    document.getElementById('add-source-form').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        
+        const data = {
+            name: document.getElementById('source-name').value,
+            url: document.getElementById('source-url').value,
+            source_type: document.getElementById('source-type').value,
+            check_interval_minutes: parseInt(document.getElementById('source-interval').value)
+        };
+        
+        try {
+            const response = await fetch('/api/sources', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            
+            if (response.ok) {
+                window.showToast('Source added successfully!', 'success');
+                this.reset();
+                loadSources();
+            } else {
+                const err = await response.json();
+                window.showToast(err.error || 'Failed to add source', 'error');
+            }
+        } catch (err) {
+            window.showToast('Failed to add source', 'error');
+        }
+    });
+    
+    // Update URL placeholder based on type
+    document.getElementById('source-type').addEventListener('change', function() {
+        const urlInput = document.getElementById('source-url');
+        const placeholders = {
+            'rss': 'https://example.com/feed.xml',
+            'reddit': 'https://reddit.com/r/technology',
+            'web': 'https://blog.example.com'
+        };
+        urlInput.placeholder = placeholders[this.value];
+    });
+});
+
+async function loadSources() {
+    const list = document.getElementById('sources-list');
+    const loading = document.getElementById('loading-state');
+    const empty = document.getElementById('empty-state');
+    
+    try {
+        const response = await fetch('/api/sources');
+        const sources = await response.json();
+        
+        loading.style.display = 'none';
+        
+        if (sources.length === 0) {
+            empty.style.display = 'flex';
+            list.innerHTML = '';
+            return;
+        }
+        
+        empty.style.display = 'none';
+        list.innerHTML = sources.map(source => `
+            <div class="item-card ${source.is_active ? '' : 'inactive'}" data-id="${source.id}">
+                <div class="item-main">
+                    <div class="item-header">
+                        <span class="item-type-badge ${source.source_type}">${source.source_type}</span>
+                        <h3 class="item-name">${escapeHtml(source.name)}</h3>
+                    </div>
+                    <div class="item-meta">
+                        <a href="${escapeHtml(source.url)}" target="_blank" class="item-url">${escapeHtml(source.url)}</a>
+                    </div>
+                    <div class="item-stats">
+                        <span class="stat">${source.article_count || 0} articles</span>
+                        <span class="stat">${source.unread_count || 0} unread</span>
+                        <span class="stat">Score: ${source.thumbs_score || 0}</span>
+                    </div>
+                </div>
+                <div class="item-actions">
+                    <button class="btn-icon btn-thumb-up" onclick="feedbackSource(${source.id}, 'up')" title="Show more from this source">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3H14zM7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3"/></svg>
+                    </button>
+                    <button class="btn-icon btn-thumb-down" onclick="feedbackSource(${source.id}, 'down')" title="Show less from this source">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 15v4a3 3 0 003 3l4-9V2H5.72a2 2 0 00-2 1.7l-1.38 9a2 2 0 002 2.3H10zM17 2h3a2 2 0 012 2v7a2 2 0 01-2 2h-3"/></svg>
+                    </button>
+                    <button class="btn-icon btn-toggle" onclick="toggleSource(${source.id})" title="${source.is_active ? 'Pause' : 'Resume'}">
+                        ${source.is_active ? 
+                            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 9v6m4-6v6m7-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>' :
+                            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><path d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>'
+                        }
+                    </button>
+                    <button class="btn-icon btn-delete" onclick="deleteSource(${source.id})" title="Delete">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                    </button>
+                </div>
+            </div>
+        `).join('');
+        
+    } catch (err) {
+        loading.style.display = 'none';
+        window.showToast('Failed to load sources', 'error');
+    }
+}
+
+async function feedbackSource(id, direction) {
+    try {
+        await fetch(`/api/sources/${id}/feedback`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ direction })
+        });
+        loadSources();
+    } catch (err) {
+        window.showToast('Failed to update feedback', 'error');
+    }
+}
+
+async function toggleSource(id) {
+    try {
+        await fetch(`/api/sources/${id}/toggle`, { method: 'PUT' });
+        loadSources();
+    } catch (err) {
+        window.showToast('Failed to toggle source', 'error');
+    }
+}
+
+async function deleteSource(id) {
+    if (!confirm('Delete this source and all its articles?')) return;
+    
+    try {
+        await fetch(`/api/sources/${id}`, { method: 'DELETE' });
+        window.showToast('Source deleted', 'success');
+        loadSources();
+    } catch (err) {
+        window.showToast('Failed to delete source', 'error');
+    }
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+</script>
+{% endblock %}
+

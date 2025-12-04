@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+
+{% block title %}Topics - The Schmoogle Readurr{% endblock %}
+
+{% block content %}
+<div class="manage-container">
+    <div class="page-header">
+        <h1 class="page-title">Topics</h1>
+        <p class="page-description">Areas of interest to prioritize in your feed. Add keywords to improve matching.</p>
+    </div>
+    
+    <div class="add-form-container">
+        <form id="add-topic-form" class="add-form">
+            <div class="form-row">
+                <div class="form-group flex-2">
+                    <label for="topic-name">Topic Name</label>
+                    <input type="text" id="topic-name" placeholder="e.g., Sales Automation" required />
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group flex-1">
+                    <label for="topic-keywords">Keywords <span class="label-hint">(comma-separated)</span></label>
+                    <input type="text" id="topic-keywords" placeholder="e.g., CRM, lead generation, pipeline, outbound" />
+                </div>
+            </div>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Add Topic</button>
+            </div>
+        </form>
+    </div>
+    
+    <div class="items-list" id="topics-list">
+        <!-- Topics will be loaded here -->
+    </div>
+    
+    <div id="loading-state" class="loading-state">
+        <div class="loading-spinner"></div>
+    </div>
+    
+    <div id="empty-state" class="empty-state" style="display: none;">
+        <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <path d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A2 2 0 013 12V7a4 4 0 014-4z"/>
+        </svg>
+        <h3>No topics yet</h3>
+        <p>Add topics you're interested in to help the relevance engine find better content.</p>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    loadTopics();
+    
+    document.getElementById('add-topic-form').addEventListener('submit', async function(e) {
+        e.preventDefault();
+        
+        const data = {
+            name: document.getElementById('topic-name').value,
+            keywords: document.getElementById('topic-keywords').value
+        };
+        
+        try {
+            const response = await fetch('/api/topics', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(data)
+            });
+            
+            if (response.ok) {
+                window.showToast('Topic added!', 'success');
+                this.reset();
+                loadTopics();
+            } else {
+                const err = await response.json();
+                window.showToast(err.error || 'Failed to add topic', 'error');
+            }
+        } catch (err) {
+            window.showToast('Failed to add topic', 'error');
+        }
+    });
+});
+
+async function loadTopics() {
+    const list = document.getElementById('topics-list');
+    const loading = document.getElementById('loading-state');
+    const empty = document.getElementById('empty-state');
+    
+    try {
+        const response = await fetch('/api/topics');
+        const topics = await response.json();
+        
+        loading.style.display = 'none';
+        
+        if (topics.length === 0) {
+            empty.style.display = 'flex';
+            list.innerHTML = '';
+            return;
+        }
+        
+        empty.style.display = 'none';
+        list.innerHTML = topics.map(topic => `
+            <div class="item-card" data-id="${topic.id}">
+                <div class="item-main">
+                    <div class="item-header">
+                        <h3 class="item-name">${escapeHtml(topic.name)}</h3>
+                    </div>
+                    ${topic.keywords ? `
+                        <div class="item-keywords">
+                            ${topic.keywords.split(',').map(k => `<span class="keyword-tag">${escapeHtml(k.trim())}</span>`).join('')}
+                        </div>
+                    ` : ''}
+                    <div class="item-stats">
+                        <span class="stat">Score: ${topic.thumbs_score || 0}</span>
+                    </div>
+                </div>
+                <div class="item-actions">
+                    <button class="btn-icon btn-thumb-up" onclick="feedbackTopic(${topic.id}, 'up')" title="Prioritize this topic">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 00-3-3l-4 9v11h11.28a2 2 0 002-1.7l1.38-9a2 2 0 00-2-2.3H14zM7 22H4a2 2 0 01-2-2v-7a2 2 0 012-2h3"/></svg>
+                    </button>
+                    <button class="btn-icon btn-thumb-down" onclick="feedbackTopic(${topic.id}, 'down')" title="De-prioritize this topic">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 15v4a3 3 0 003 3l4-9V2H5.72a2 2 0 00-2 1.7l-1.38 9a2 2 0 002 2.3H10zM17 2h3a2 2 0 012 2v7a2 2 0 01-2 2h-3"/></svg>
+                    </button>
+                    <button class="btn-icon btn-delete" onclick="deleteTopic(${topic.id})" title="Delete">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                    </button>
+                </div>
+            </div>
+        `).join('');
+        
+    } catch (err) {
+        loading.style.display = 'none';
+        window.showToast('Failed to load topics', 'error');
+    }
+}
+
+async function feedbackTopic(id, direction) {
+    try {
+        await fetch(`/api/topics/${id}/feedback`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ direction })
+        });
+        loadTopics();
+    } catch (err) {
+        window.showToast('Failed to update feedback', 'error');
+    }
+}
+
+async function deleteTopic(id) {
+    if (!confirm('Delete this topic?')) return;
+    
+    try {
+        await fetch(`/api/topics/${id}`, { method: 'DELETE' });
+        window.showToast('Topic deleted', 'success');
+        loadTopics();
+    } catch (err) {
+        window.showToast('Failed to delete topic', 'error');
+    }
+}
+
+function escapeHtml(text) {
+    const div = document.createElement('div');
+    div.textContent = text;
+    return div.innerHTML;
+}
+</script>
+{% endblock %}
+
