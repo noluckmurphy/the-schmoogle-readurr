@@ -122,6 +122,12 @@ class RSSFetcher(BaseFetcher):
         try:
             feed = feedparser.parse(source['url'])
             
+            # Log feed parsing status
+            if feed.bozo:
+                current_app.logger.warning(f"RSS feed {source['url']} had parsing issues: {feed.bozo_exception}")
+            
+            current_app.logger.info(f"RSS feed '{source.get('name', source['url'])}' returned {len(feed.entries)} entries")
+            
             for entry in feed.entries[:current_app.config.get('MAX_ARTICLES_PER_FETCH', 50)]:
                 article = {
                     'url': entry.get('link', ''),
@@ -133,6 +139,8 @@ class RSSFetcher(BaseFetcher):
                 }
                 if article['url']:
                     articles.append(article)
+                else:
+                    current_app.logger.debug(f"Skipped entry with no URL: {entry.get('title', 'Untitled')}")
                     
         except Exception as e:
             current_app.logger.error(f"RSS fetch error for {source['url']}: {e}")

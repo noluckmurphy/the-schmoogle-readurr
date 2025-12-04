@@ -29,7 +29,7 @@ class Config:
     
     # Content settings
     MAX_ARTICLES_PER_FETCH = 50
-    RELEVANCE_THRESHOLD = 20  # Minimum score to show in feed
+    RELEVANCE_THRESHOLD = 0  # Minimum score to show in feed (set to 0 to see all articles)
     FRESHNESS_DECAY_DAYS = 7  # Articles older than this get 50% weight
     
     # Rate limiting (to avoid triggering bot detection)

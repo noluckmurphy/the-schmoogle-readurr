@@ -63,17 +63,29 @@ def run_refresh(trigger_type: str = 'manual') -> Dict:
     started_at = datetime.now()
     current_app.logger.info(f"Starting {trigger_type} refresh")
     
+    # Log current topics and entities for debugging
+    topics = query_db('SELECT * FROM topics')
+    entities = query_db('SELECT * FROM entities')
+    current_app.logger.info(f"Active topics: {len(topics)}, Active entities: {len(entities)}")
+    
     try:
         # Fetch articles from all sources
         articles = fetch_all_sources()
         articles_found = len(articles)
+        current_app.logger.info(f"Fetched {articles_found} total articles from all sources")
         
         # Score articles for relevance
         scored_articles = score_articles(articles)
         
+        # Log score distribution for debugging
+        if scored_articles:
+            scores = [a['relevance_score'] for a in scored_articles]
+            current_app.logger.info(f"Score distribution - min: {min(scores)}, max: {max(scores)}, avg: {sum(scores)/len(scores):.1f}")
+        
         # Filter by minimum relevance threshold
         threshold = current_app.config.get('RELEVANCE_THRESHOLD', 40)
         relevant_articles = [a for a in scored_articles if a['relevance_score'] >= threshold]
+        current_app.logger.info(f"After filtering (threshold={threshold}): {len(relevant_articles)} articles pass")
         
         # Insert new articles (skip duplicates)
         db = get_db()
